@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>收音除錯 mic-debug</title>
+<style>
+body{font-family:-apple-system,sans-serif;margin:16px;font-size:18px;background:#fafaf7}
+h1{font-size:22px;margin:0 0 6px}
+.mode{border:2px solid #207f71;border-radius:12px;padding:12px;margin:12px 0;background:#fff}
+.mode h2{font-size:19px;margin:0 0 6px;color:#145a51}
+button{font-size:18px;padding:10px 16px;margin:4px;border-radius:10px;border:0;background:#207f71;color:#fff}
+button.stop{background:#c98f6f}
+button:disabled{opacity:.4}
+.out{font-weight:700;margin-top:6px}
+#log{font:13px/1.45 Menlo,monospace;background:#111;color:#9f9;padding:10px;border-radius:8px;white-space:pre-wrap;min-height:200px}
+.info{font-size:14px;color:#555}
+</style>
+</head>
+<body>
+<h1>🎤 收音除錯頁</h1>
+<div class="info" id="info"></div>
+<p class="info">每一種方法都請：按「開始念」→ 念「hello」→ 按「念好了」，<b>同一種連續做 3 次</b>。三種都做完後，把整頁（含下面黑色紀錄）截圖傳回來。</p>
+
+<div class="mode"><h2>A：每次新的辨識器（舊版 v17 的做法）</h2>
+<button id="A-start">🎤 開始念</button><button class="stop" id="A-stop" disabled>⏹ 念好了</button>
+<div class="out" id="A-out"></div></div>
+
+<div class="mode"><h2>B：整頁同一個辨識器（今天上線的 v18）</h2>
+<button id="B-start">🎤 開始念</button><button class="stop" id="B-stop" disabled>⏹ 念好了</button>
+<div class="out" id="B-out"></div></div>
+
+<div class="mode"><h2>C：每次新的、單句模式、點了立刻開始</h2>
+<button id="C-start">🎤 開始念</button><button class="stop" id="C-stop" disabled>⏹ 念好了</button>
+<div class="out" id="C-out"></div></div>
+
+<button onclick="copyLog()" style="background:#555">📋 複製紀錄</button>
+<div id="log"></div>
+
+<script>
+var T0=Date.now();
+function log(m){ var el=document.getElementById('log'); el.textContent+=((Date.now()-T0)/1000).toFixed(2)+'s  '+m+'\n'; }
+function copyLog(){ try{ navigator.clipboard.writeText(document.getElementById('log').textContent); }catch(e){} }
+var C=window.SpeechRecognition||window.webkitSpeechRecognition;
+document.getElementById('info').textContent='瀏覽器：'+navigator.userAgent+'　｜　支援辨識：'+(!!C);
+
+function wire(tag,r,state,onDone){
+  ['start','audiostart','soundstart','speechstart','speechend','soundend','audioend','nomatch'].forEach(function(ev){
+    r['on'+ev]=function(){ log(tag+' '+ev); };
+  });
+  r.onresult=function(e){ for(var i=e.resultIndex;i<e.results.length;i++){ log(tag+' result final='+e.results[i].isFinal+' "'+e.results[i][0].transcript+'"'); if(e.results[i].isFinal) state.text+=e.results[i][0].transcript+' '; } };
+  r.onerror=function(e){ log(tag+' ERROR '+e.error+(e.message?' '+e.message:'')); };
+  r.onend=function(){ log(tag+' end'); onDone(); };
+}
+function ui(tag,running){ document.getElementById(tag+'-start').disabled=running; document.getElementById(tag+'-stop').disabled=!running; }
+function show(tag,txt){ document.getElementById(tag+'-out').textContent=txt; }
+var n={A:0,B:0,C:0};
+
+/* A：舊版——每次 new、continuous、350ms 後 start、stop 後 1.2s abort */
+document.getElementById('A-start').onclick=function(){
+  var k=++n.A, tag='A'+k, st={text:'',stopped:false};
+  var r=new C(); r.lang='en-US'; r.continuous=true; r.interimResults=false;
+  wire(tag,r,st,function(){ if(!st.stopped){ log(tag+' 自動重開'); setTimeout(function(){ try{r.start();}catch(e){log(tag+' restart失敗 '+e.name);} },120); return; } ui('A',false); show('A','第'+k+'次：'+(st.text.trim()||'❌ 沒收到字')); });
+  ui('A',true); show('A','第'+k+'次：收音中…');
+  document.getElementById('A-stop').onclick=function(){ st.stopped=true; log(tag+' 按念好了→stop()'); try{r.stop();}catch(e){} setTimeout(function(){ try{r.abort(); log(tag+' 延遲abort');}catch(e){} },1200); };
+  log(tag+' 按開始'); setTimeout(function(){ try{ r.start(); log(tag+' start() ok'); }catch(e){ log(tag+' start() 失敗 '+e.name); } },350);
+};
+
+/* B：整頁一個辨識器 */
+var RB=null, B_st=null;
+document.getElementById('B-start').onclick=function(){
+  var k=++n.B, tag='B'+k;
+  if(!RB){ RB=new C(); RB.lang='en-US'; RB.continuous=true; RB.interimResults=false; }
+  var st={text:'',stopped:false,k:k}; B_st=st;
+  wire(tag,RB,st,function(){ if(B_st!==st) return; if(!st.stopped){ log(tag+' 自動重開'); setTimeout(function(){ try{RB.start();}catch(e){log(tag+' restart失敗 '+e.name);} },120); return; } ui('B',false); show('B','第'+k+'次：'+(st.text.trim()||'❌ 沒收到字')); });
+  ui('B',true); show('B','第'+k+'次：收音中…');
+  document.getElementById('B-stop').onclick=function(){ st.stopped=true; log(tag+' 按念好了→stop()'); try{RB.stop();}catch(e){} };
+  log(tag+' 按開始'); try{ RB.start(); log(tag+' start() ok'); }catch(e){ log(tag+' start() 失敗 '+e.name); }
+};
+
+/* C：每次 new、continuous=false、點擊當下直接 start（不延遲）、念好了→abort 舊的立即乾淨 */
+var RC=null;
+document.getElementById('C-start').onclick=function(){
+  var k=++n.C, tag='C'+k, st={text:'',stopped:false};
+  if(RC){ try{RC.abort();}catch(e){} RC=null; }
+  var r=new C(); RC=r; r.lang='en-US'; r.continuous=false; r.interimResults=true;
+  wire(tag,r,st,function(){ ui('C',false); show('C','第'+k+'次：'+(st.text.trim()||'❌ 沒收到字')); });
+  ui('C',true); show('C','第'+k+'次：收音中…（念完會自動停）');
+  document.getElementById('C-stop').onclick=function(){ st.stopped=true; log(tag+' 按念好了→stop()'); try{r.stop();}catch(e){} };
+  log(tag+' 按開始'); try{ r.start(); log(tag+' start() ok'); }catch(e){ log(tag+' start() 失敗 '+e.name); }
+};
+</script>
+</body>
+</html>

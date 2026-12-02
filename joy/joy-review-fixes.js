@@ -1,6 +1,6 @@
 (function(){
   'use strict';
-  var VERSION = 'v12-letter-spelling-slots-20260808';
+  var VERSION = 'v18-onemic-20261119';
   if (window.__joyReviewFixVersion === VERSION) return;
   window.__joyReviewFixVersion = VERSION;
 
@@ -101,8 +101,91 @@
     lockedSpeak.__joyLocked=true;
     window.speak=lockedSpeak;
   }
+  /* ===== 收音（2026-11-19 重寫）=====
+     症狀：iPad 上第一句收得到，第二句起都是「⏹ 沒收到字」。
+     原因：舊 rec() 每句都 new 一個辨識器，按「念好了」後 1.2 秒才 abort 舊的；
+     iOS 的辨識器共用同一個麥克風服務，上一句殘留的 session／延遲 abort 會把下一句弄成收不到字。
+     作法：整頁只用一個辨識器；每次念一句是一個 session，舊 session 的計時器與事件一律不能碰新 session；
+     上一個還沒真正結束（onend）就先等它結束再開始下一句。 */
+  var SR_ONE=null, srRunning=false, srSess=null, srPendingStart=null;
+  function srGet(C){
+    if(SR_ONE) return SR_ONE;
+    var r=new C();
+    r.lang='en-US'; r.continuous=true; r.interimResults=false;
+    r.onstart=function(){ srRunning=true; };
+    r.onaudiostart=function(){ var s=srSess; if(s && !s.done && s.out) s.out.textContent='🎙 收音中…請大聲念'; };
+    r.onresult=function(e){
+      var s=srSess; if(!s || s.done) return;
+      for(var i=e.resultIndex;i<e.results.length;i++){ if(e.results[i].isFinal) s.text+=e.results[i][0].transcript+' '; }
+      s.gotAny=true; if(s.out) s.out.textContent='👂 聽到：'+(s.text.trim()||'(空)');
+    };
+    r.onerror=function(e){
+      var s=srSess; if(!s || s.done) return;
+      if(e.error==='aborted' || e.error==='no-speech') return; // 自己 abort／短暫沒聲音，不算錯
+      if(s.out) s.out.textContent='🔴 辨識問題：'+(e.error||'未知');
+    };
+    r.onend=function(){
+      srRunning=false;
+      if(srPendingStart){ var go=srPendingStart; srPendingStart=null; go(); return; }
+      var s=srSess; if(!s || s.done) return;
+      if(!s.stopped){ setTimeout(function(){ if(srSess===s && !s.done && !s.stopped) srStart(s); },120); return; }
+      srFinish(s);
+    };
+    SR_ONE=r; return r;
+  }
+  function srStart(s){
+    try{ SR_ONE.start(); srRunning=true; }
+    catch(e){
+      // 還在跑（InvalidStateError）：等它 onend 再開
+      if(srRunning){ srPendingStart=function(){ if(srSess===s && !s.done) srStart(s); }; return; }
+      srFinish(s, '請再按一次「開始念」。');
+    }
+  }
+  function srFinish(s, msg){
+    if(s.done) return;
+    s.done=true;
+    if(srSess===s) srSess=null;
+    if(s.start) s.start.disabled=false;
+    if(s.stop){ s.stop.disabled=true; s.stop.onclick=null; }
+    if(msg){ if(s.out) s.out.textContent=msg; }
+    else if(!s.gotAny && s.out) s.out.textContent='⏹ 沒收到字，再按一次「開始念」。';
+    s.cb(s.text.trim());
+  }
+  function oneRec(id, cb){
+    var C=(window.SpeechRecognition||window.webkitSpeechRecognition);
+    var out=document.getElementById(id+'-out');
+    if(!C){ if(out) out.textContent='此瀏覽器不支援語音辨識。'; return; }
+    var r=srGet(C);
+    // 上一句還沒收尾（例如沒按「念好了」就按了下一句）：先把它結束掉
+    if(srSess && !srSess.done){ var prev=srSess; prev.stopped=true; srFinish(prev); }
+    var s={id:id, cb:cb, text:'', gotAny:false, stopped:false, done:false, out:out,
+           start:document.getElementById(id+'-start'), stop:document.getElementById(id+'-stop')};
+    srSess=s;
+    if(s.start) s.start.disabled=true;
+    if(s.stop){
+      s.stop.disabled=false;
+      s.stop.onclick=function(){
+        if(s.done || s.stopped) return;
+        s.stopped=true;
+        try{ r.stop(); }catch(_){}
+        // 保險：只處理「這一句」；1.5 秒沒收尾才 abort，再 0.8 秒還沒 onend 就直接結算
+        setTimeout(function(){
+          if(s.done) return;
+          try{ if(srSess===s) r.abort(); }catch(_){}
+          setTimeout(function(){ if(!s.done){ srRunning=false; srFinish(s); } },800);
+        },1500);
+      };
+    }
+    var wasSpeaking=false;
+    try{ wasSpeaking=!!(window.speechSynthesis && (speechSynthesis.speaking||speechSynthesis.pending)); window.speechSynthesis.cancel(); }catch(_){}
+    if(out) out.textContent='🎙 啟動中…';
+    function go(){ if(srSess===s && !s.done) srStart(s); }
+    if(srRunning){ try{ r.abort(); }catch(_){} srPendingStart=go; setTimeout(function(){ if(srPendingStart===go){ srPendingStart=null; srRunning=false; go(); } },1500); }
+    else if(wasSpeaking) setTimeout(go,350);   // 剛在播示範音：讓 iOS 音訊通道從播放切回錄音
+    else go();                                  // 直接在點擊當下啟動（iOS 比較穩）
+  }
   if(typeof window.rec === 'function' && !window.rec.__joyLocked){
-    var oldRec=window.rec;
+    var oldRec=oneRec;
     var lockedRec=function(id, cb){
       var C=(window.SpeechRecognition||window.webkitSpeechRecognition);
       if(!C) return oldRec.call(this,id,cb);

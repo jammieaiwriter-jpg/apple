@@ -34,6 +34,11 @@ button:disabled{opacity:.4}
 <button id="C-start">🎤 開始念</button><button class="stop" id="C-stop" disabled>⏹ 念好了</button>
 <div class="out" id="C-out"></div></div>
 
+<div class="mode" style="border-color:#7a4fb5"><h2>D：直接錄音（不用語音辨識）</h2>
+<button id="D-start" style="background:#7a4fb5">🎙 開始錄</button><button class="stop" id="D-stop" disabled>⏹ 錄好了</button>
+<div style="height:16px;background:#eee;border-radius:8px;margin-top:8px"><div id="D-bar" style="height:16px;width:0;background:#7a4fb5;border-radius:8px"></div></div>
+<div class="out" id="D-out"></div></div>
+
 <button onclick="copyLog()" style="background:#555">📋 複製紀錄</button>
 <div id="log"></div>
 
@@ -88,6 +93,35 @@ document.getElementById('C-start').onclick=function(){
   ui('C',true); show('C','第'+k+'次：收音中…（念完會自動停）');
   document.getElementById('C-stop').onclick=function(){ st.stopped=true; log(tag+' 按念好了→stop()'); try{r.stop();}catch(e){} };
   log(tag+' 按開始'); try{ r.start(); log(tag+' start() ok'); }catch(e){ log(tag+' start() 失敗 '+e.name); }
+};
+
+/* D：getUserMedia＋MediaRecorder，顯示音量，每次錄完關麥克風 */
+var nD=0;
+document.getElementById('D-start').onclick=function(){
+  var k=++nD, tag='D'+k, peak=0, chunks=[], raf=0, ctx=null;
+  ui('D',true); show('D','第'+k+'次：開麥克風中…'); log(tag+' 按開始');
+  navigator.mediaDevices.getUserMedia({audio:true}).then(function(stream){
+    log(tag+' 麥克風 ok');
+    show('D','第'+k+'次：錄音中…請念');
+    try{
+      ctx=new (window.AudioContext||window.webkitAudioContext)();
+      var an=ctx.createAnalyser(); an.fftSize=512; ctx.createMediaStreamSource(stream).connect(an);
+      var buf=new Uint8Array(an.fftSize);
+      (function tick(){ an.getByteTimeDomainData(buf); var m=0; for(var i=0;i<buf.length;i++){ var v=Math.abs(buf[i]-128); if(v>m)m=v; } if(m>peak)peak=m; document.getElementById('D-bar').style.width=Math.min(100,m/1.28)+'%'; raf=requestAnimationFrame(tick); })();
+    }catch(e){ log(tag+' 音量計失敗 '+e.name); }
+    var rec=null;
+    try{ rec=new MediaRecorder(stream); rec.ondataavailable=function(e){ if(e.data&&e.data.size) chunks.push(e.data); }; rec.start(); log(tag+' 錄音開始 '+(rec.mimeType||'')); }catch(e){ log(tag+' MediaRecorder 失敗 '+e.name); }
+    document.getElementById('D-stop').onclick=function(){
+      cancelAnimationFrame(raf); document.getElementById('D-bar').style.width='0';
+      function done(){
+        var size=chunks.reduce(function(s,c){return s+c.size;},0);
+        stream.getTracks().forEach(function(t){t.stop();}); try{ctx&&ctx.close();}catch(e){}
+        log(tag+' 結束 最大音量='+peak+'（>20 代表有收到聲音） 檔案='+size+' bytes');
+        ui('D',false); show('D','第'+k+'次：'+(peak>20?'✅ 有收到聲音':'❌ 沒有聲音')+'（音量 '+peak+'）');
+      }
+      if(rec && rec.state!=='inactive'){ rec.onstop=done; rec.stop(); } else done();
+    };
+  }).catch(function(e){ log(tag+' 麥克風失敗 '+e.name+' '+e.message); ui('D',false); show('D','麥克風失敗：'+e.name); });
 };
 </script>
 </body>

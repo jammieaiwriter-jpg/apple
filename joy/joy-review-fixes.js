@@ -1,6 +1,6 @@
 (function(){
   'use strict';
-  var VERSION = 'v21-round30-20261204';
+  var VERSION = 'v22-noplayall-20261204';
   if (window.__joyReviewFixVersion === VERSION) return;
   window.__joyReviewFixVersion = VERSION;
 
@@ -618,7 +618,7 @@
     addHeading('panel-wordgame','單字遊戲','完成聽字挑戰。');
     addAutoStatus('dialog','panel-dialog');
     addAutoStatus('vocab','panel-vocab');
-    addPlayAll();
+    // addPlayAll();  // 2026-12-04 Emma：「▶️ 聽整段對話」故障且孩子幾乎沒用，先取消（函式保留，要恢復就打開這行）
     addGrammarListen();
     addLetterSounds();
     renderLights();

@@ -1,6 +1,6 @@
 (function(){
   'use strict';
-  var VERSION = 'v19-azurestt-20261204';
+  var VERSION = 'v20-passfix-20261204';
   if (window.__joyReviewFixVersion === VERSION) return;
   window.__joyReviewFixVersion = VERSION;
 
@@ -169,7 +169,7 @@
           if(!res.ok){ finish('', '🔴 辨識服務有問題（'+(res.j&&res.j.error||'錯誤')+'），再按一次「開始念」。'); return; }
           var t=(res.j.text||'').trim();
           if(t){ say('👂 聽到：'+t); finish(t); }
-          else finish('', '⏹ 沒聽清楚，再按一次「開始念」大聲念。');
+          else { finish('', '👂 有聽到你念了，但聽不出字。再大聲念一次會更好！'); try{ window.__joyHeardNoText && window.__joyHeardNoText(); }catch(_){} }
         })
         .catch(function(){ clearTimeout(to); sttWarm(); finish('', '🌙 語音伺服器剛睡醒，等 30 秒再按一次「開始念」。'); });
     }
@@ -396,19 +396,48 @@
   }
   /* 口說過關門檻（Emma 2026-09-03，比照小鑽石）：每句/每字要拿滿 5 顆星，
      或念滿 5 遍（只算真的有收到聲音、進到評分的那幾遍）。取代原本的「我已練習完這一區」自我申報按鈕。 */
-  var joyBest={dialog:[],vocab:[]},joyAtt={dialog:[],vocab:[]},lastRec=null;
+  /* 2026-12-04 修：①念的遍數存 localStorage（以前重新整理就歸零）②同一句話出現好幾次（如 I don't know. ×5）
+     共用進度，念過關一次全部過 ③有錄到聲音但辨識不出字（Hahaha、Yummy! 這類）也算一遍 ④每句顯示「已念 n/5 遍」。 */
+  var PASS_KEY='joy-pass-'+location.pathname;
+  var joyBest={dialog:{},vocab:{}},joyAtt={dialog:{},vocab:{}},lastRec=null;   // 以「正規化後的文字」為 key
+  // 只保存「當天」：重新整理不歸零，但隔天重新來（範本原則：每輪重新作答，不能靠舊紀錄直接過）
+  function today(){ var d=new Date(); return d.getFullYear()+'-'+(d.getMonth()+1)+'-'+d.getDate(); }
+  try{ var saved=JSON.parse(localStorage.getItem(PASS_KEY)||'null'); if(saved&&saved.day===today()&&saved.best&&saved.att){ joyBest=saved.best; joyAtt=saved.att; } }catch(_){}
+  function savePass(){ try{ localStorage.setItem(PASS_KEY, JSON.stringify({day:today(),best:joyBest,att:joyAtt})); }catch(_){} }
   function itemPassed(best,att){ return best===5||att>=5; }
   function speechList(key){ return key==='dialog'?(window.dialogueLines||[]):(window.vocab||[]); }
   function speechText(key,item){ return key==='dialog'?item.text:item.word; }
+  function passKey(key,i){ var it=speechList(key)[i]; return it ? String(speechText(key,it)).toLowerCase().replace(/[^a-z0-9']+/g,' ').trim() : ''; }
+  function isScorable(key,i){ var it=speechList(key)[i]; return !!(it && it.scored!==false && document.getElementById((key==='dialog'?'d':'v')+i+'-start')); }
   function remainCount(key){
     var list=speechList(key),n=0;
     for(var i=0;i<list.length;i++){
       // 純聽的句子（scored:false，如 Hahaha…、Meow!）畫面上沒有錄音鍵，不能算進過關門檻，否則永遠過不了。
-      if(list[i] && list[i].scored===false) continue;
-      if(!itemPassed(joyBest[key][i]||0,joyAtt[key][i]||0)) n++;
+      if(!isScorable(key,i)) continue;
+      var k=passKey(key,i);
+      if(!itemPassed(joyBest[key][k]||0,joyAtt[key][k]||0)) n++;
     }
     return n;
   }
+  function showItemProgress(key){
+    var list=speechList(key), pre=key==='dialog'?'d':'v';
+    for(var i=0;i<list.length;i++){
+      if(!isScorable(key,i)) continue;
+      var stars=document.getElementById(pre+i+'-stars'); if(!stars) continue;
+      var el=document.getElementById(pre+i+'-att');
+      if(!el){ el=document.createElement('div'); el.id=pre+i+'-att'; el.className='mini-note'; stars.parentNode.insertBefore(el, stars.nextSibling); }
+      var k=passKey(key,i), b=joyBest[key][k]||0, a=joyAtt[key][k]||0;
+      el.textContent = itemPassed(b,a) ? '✅ 這句過關了' : '已念 '+Math.min(a,5)+' / 5 遍'+(b?'（最好 '+b+' 顆星）':'');
+    }
+  }
+  function countAttempt(key,idx,stars){
+    var k=passKey(key,idx); if(!k) return;
+    joyAtt[key][k]=(joyAtt[key][k]||0)+1;
+    joyBest[key][k]=Math.max(joyBest[key][k]||0,stars||0);
+    savePass(); refreshStatus(key);
+  }
+  // 錄到聲音但辨識不出字：也算一遍（sttRec 會呼叫）
+  window.__joyHeardNoText=function(){ if(lastRec) countAttempt(lastRec.key,lastRec.idx,0); };
   function addAutoStatus(key,panelId){
     var panel=document.getElementById(panelId);
     if(!panel || document.getElementById('joy-status-'+key)) return;
@@ -418,6 +447,7 @@
   function refreshStatus(key){
     var d=document.getElementById('joy-status-'+key); if(!d) return;
     var n=remainCount(key);
+    showItemProgress(key);
     if(n===0){ d.textContent='✅ 這一區達標，自動過關！'; if(!completed[key]) markComplete(key); }
     else d.textContent='還有 '+n+' 個沒達標（每個要拿 5 顆星，或念滿 5 遍）。';
   }
@@ -436,11 +466,7 @@
           return false;
         });
       }
-      if(key!==null){
-        joyAtt[key][idx]=(joyAtt[key][idx]||0)+1;
-        joyBest[key][idx]=Math.max(joyBest[key][idx]||0,(r&&r.stars)||0);
-        refreshStatus(key);
-      }
+      if(key!==null) countAttempt(key,idx,(r&&r.stars)||0);
       return r;
     };
     window.scoreSpeech.__joyThreshold=true;

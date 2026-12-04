@@ -1,6 +1,6 @@
 (function(){
   'use strict';
-  var VERSION = 'v22-noplayall-20261204';
+  var VERSION = 'v23-azcards-20261204';
   if (window.__joyReviewFixVersion === VERSION) return;
   window.__joyReviewFixVersion = VERSION;
 
@@ -142,7 +142,7 @@
       clearTimeout(s.timer);
       try{ if(s.node){ s.node.disconnect(); s.node.onaudioprocess=null; } }catch(_){}
       try{ if(s.stream) s.stream.getTracks().forEach(function(t){ t.stop(); }); }catch(_){}
-      try{ if(s.ctx) s.ctx.close(); }catch(_){}
+      try{ if(s.ctx){ var cx=s.ctx; s.ctx=null; var pr=cx.close(); if(pr&&pr.catch) pr.catch(function(){}); } }catch(_){}
       if(curRec===s) curRec=null;
     }
     function finish(text, msg){
@@ -202,6 +202,7 @@
   if(typeof window.rec === 'function' && !window.rec.__joyLocked){
     var lockedRec=function(id, cb){
       if(curRec) curRec.cancel();   // 先結束上一句（它的回呼會解鎖），再為這一句上鎖
+      try{ cardSeq++; if(cardEl) cardEl.pause(); azStop(); }catch(_){}   // 停掉正在播的真人示範音，免得錄進去
       setListeningLocked(true);
       return sttRec(id, function(text){ setListeningLocked(false); cb(text); });
     };
@@ -536,6 +537,58 @@
       .then(function(b){ var u=URL.createObjectURL(b); azCache[key]=u; run(u); })
       .catch(function(){ window.speak(text,role,onEnd); });
   }
+  /* ===== 卡片「🔊 聽」改 Azure 真人聲（2026-12-04）=====
+     收音已改走 Azure 錄音辨識，不再怕 HTML5 Audio 毒害 webkitSpeechRecognition。
+     iOS 要求在點擊當下播放：①開頁就預抓本頁所有句子/單字的音檔 ②共用一個在點擊中啟用過的 <audio>
+     ③抓不到或播不了就退回原本的 speechSynthesis。錄音中不播（isRecording）。 */
+  var SILENT='data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=';
+  var cardEl=null, cardSeq=0;
+  function cardAudio(){ if(!cardEl){ cardEl=new Audio(); cardEl.preload='auto'; } return cardEl; }
+  function azFetch(text,role){
+    var voice=AZ_VOICE[role]||AZ_VOICE.together, key=voice+'|'+text;
+    if(azCache[key]) return Promise.resolve(azCache[key]);
+    return fetch(TTS_BASE+'/api/tts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:text,voice:voice})})
+      .then(function(r){ if(!r.ok) throw new Error('tts'); return r.blob(); })
+      .then(function(b){ var u=URL.createObjectURL(b); azCache[key]=u; return u; });
+  }
+  function cardSpeak(text,role){
+    if(isRecording) return;
+    azStop(); try{ window.speechSynthesis.cancel(); }catch(_){}
+    var el=cardAudio(), seq=++cardSeq;
+    var voice=AZ_VOICE[role]||AZ_VOICE.together, cached=azCache[voice+'|'+text];
+    function fallback(){ if(seq===cardSeq) window.speak(text,role); }
+    function play(u){ if(seq!==cardSeq) return; el.src=u; var p=el.play(); if(p&&p.catch) p.catch(fallback); }
+    if(cached){ play(cached); return; }
+    try{ el.src=SILENT; var p0=el.play(); if(p0&&p0.catch) p0.catch(function(){}); }catch(_){}   // 先在點擊當下啟用播放器
+    var timer=setTimeout(function(){ seq===cardSeq && (cardSeq++, window.speak(text,role)); }, 4000); // Render 剛睡醒太久就先用機械音
+    azFetch(text,role).then(function(u){ clearTimeout(timer); play(u); }).catch(function(){ clearTimeout(timer); fallback(); });
+  }
+  function cardItems(){
+    var out=[];
+    (window.dialogueLines||[]).forEach(function(l){ out.push({text:l.text, role:l.role}); });
+    (window.vocab||[]).forEach(function(w){ out.push({text:w.say||w.word, role:'together'}); });
+    return out;
+  }
+  function prefetchCards(){
+    var items=cardItems(), i=0;
+    function next(){ if(i>=items.length) return; var it=items[i++]; azFetch(it.text,it.role).catch(function(){}).then(next); }
+    next(); next(); next();   // 3 條並行
+  }
+  function wireAzureCards(){
+    [['panel-dialog',function(i){ var l=(window.dialogueLines||[])[i]; return l&&{text:l.text,role:l.role}; }],
+     ['panel-vocab',function(i){ var w=(window.vocab||[])[i]; return w&&{text:w.say||w.word,role:'together'}; }]].forEach(function(cfg){
+      var panel=document.getElementById(cfg[0]); if(!panel || panel.__joyAz) return; panel.__joyAz=true;
+      // 在 panel 的捕獲階段攔下卡片上的「🔊 聽」，不讓按鈕原本的 inline onclick（機械音）執行
+      panel.addEventListener('click',function(e){
+        var btn=e.target.closest && e.target.closest('button.listen'); if(!btn || !panel.contains(btn)) return;
+        var card=btn.closest('.card'); if(!card) return;
+        var idx=[].indexOf.call(panel.querySelectorAll('.card'),card), it=cfg[1](idx); if(!it) return;
+        e.stopPropagation(); e.preventDefault();
+        if(!btn.disabled) cardSpeak(it.text,it.role);
+      },true);
+    });
+    prefetchCards();
+  }
   var playAllStop=false,stopPlayAll=function(){};
   function addPlayAll(){
     var panel=document.getElementById('panel-dialog');
@@ -618,6 +671,7 @@
     addHeading('panel-wordgame','單字遊戲','完成聽字挑戰。');
     addAutoStatus('dialog','panel-dialog');
     addAutoStatus('vocab','panel-vocab');
+    wireAzureCards();
     // addPlayAll();  // 2026-12-04 Emma：「▶️ 聽整段對話」故障且孩子幾乎沒用，先取消（函式保留，要恢復就打開這行）
     addGrammarListen();
     addLetterSounds();

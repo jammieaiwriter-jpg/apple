@@ -10,8 +10,8 @@ const arg=(k,d)=>process.argv.includes(k)?process.argv[process.argv.indexOf(k)+1
 const OUT=arg('--out-dir','/Users/emma/02_小孩教育/Apple/joy');
 const book=Number(arg('--book','1'));
 const BOOKS={
-  1:{data:'joy_lessons_data.json',file:n=>`unit${n}-review.html`,label:n=>`Joy Unit ${n}`,store:n=>`joy-unit${n}`,fixesV:'v16-lights-20260905'},
-  2:{data:'joy2_lessons_data.json',file:n=>`book2-unit${n}-review.html`,label:n=>`Joy 2 Unit ${n}`,store:n=>`joy2-unit${n}`,fixesV:'v17-books-20261019'},
+  1:{data:'joy_lessons_data.json',file:n=>`unit${n}-review.html`,label:n=>`Joy Unit ${n}`,store:n=>`joy-unit${n}`,fixesV:'v19-azurestt-20261204'},
+  2:{data:'joy2_lessons_data.json',file:n=>`book2-unit${n}-review.html`,label:n=>`Joy 2 Unit ${n}`,store:n=>`joy2-unit${n}`,fixesV:'v19-azurestt-20261204'},
 };
 const cfg=BOOKS[book];
 if(!cfg) throw new Error(`不認得的冊別：${book}`);

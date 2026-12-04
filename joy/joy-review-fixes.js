@@ -1,6 +1,6 @@
 (function(){
   'use strict';
-  var VERSION = 'v18-onemic-20261119';
+  var VERSION = 'v19-azurestt-20261204';
   if (window.__joyReviewFixVersion === VERSION) return;
   window.__joyReviewFixVersion = VERSION;
 
@@ -101,105 +101,109 @@
     lockedSpeak.__joyLocked=true;
     window.speak=lockedSpeak;
   }
-  /* ===== 收音（2026-11-19 重寫）=====
-     症狀：iPad 上第一句收得到，第二句起都是「⏹ 沒收到字」。
-     原因：舊 rec() 每句都 new 一個辨識器，按「念好了」後 1.2 秒才 abort 舊的；
-     iOS 的辨識器共用同一個麥克風服務，上一句殘留的 session／延遲 abort 會把下一句弄成收不到字。
-     作法：整頁只用一個辨識器；每次念一句是一個 session，舊 session 的計時器與事件一律不能碰新 session；
-     上一個還沒真正結束（onend）就先等它結束再開始下一句。 */
-  var SR_ONE=null, srRunning=false, srSess=null, srPendingStart=null;
-  function srGet(C){
-    if(SR_ONE) return SR_ONE;
-    var r=new C();
-    r.lang='en-US'; r.continuous=true; r.interimResults=false;
-    r.onstart=function(){ srRunning=true; };
-    r.onaudiostart=function(){ var s=srSess; if(s && !s.done && s.out) s.out.textContent='🎙 收音中…請大聲念'; };
-    r.onresult=function(e){
-      var s=srSess; if(!s || s.done) return;
-      for(var i=e.resultIndex;i<e.results.length;i++){ if(e.results[i].isFinal) s.text+=e.results[i][0].transcript+' '; }
-      s.gotAny=true; if(s.out) s.out.textContent='👂 聽到：'+(s.text.trim()||'(空)');
-    };
-    r.onerror=function(e){
-      var s=srSess; if(!s || s.done) return;
-      if(e.error==='aborted' || e.error==='no-speech') return; // 自己 abort／短暫沒聲音，不算錯
-      if(s.out) s.out.textContent='🔴 辨識問題：'+(e.error||'未知');
-    };
-    r.onend=function(){
-      srRunning=false;
-      if(srPendingStart){ var go=srPendingStart; srPendingStart=null; go(); return; }
-      var s=srSess; if(!s || s.done) return;
-      if(!s.stopped){ setTimeout(function(){ if(srSess===s && !s.done && !s.stopped) srStart(s); },120); return; }
-      srFinish(s);
-    };
-    SR_ONE=r; return r;
-  }
-  function srStart(s){
-    try{ SR_ONE.start(); srRunning=true; }
-    catch(e){
-      // 還在跑（InvalidStateError）：等它 onend 再開
-      if(srRunning){ srPendingStart=function(){ if(srSess===s && !s.done) srStart(s); }; return; }
-      srFinish(s, '請再按一次「開始念」。');
+  /* ===== 收音（2026-12-04 改走 Azure 辨識）=====
+     iOS/iPadOS 的 webkitSpeechRecognition 同一頁只有第一次收得到音，之後都是 No speech detected
+     （mic-debug.html 實測：iPad、iPhone 都重現，換三種寫法都一樣）。
+     但 getUserMedia 錄音可以連續使用 → 改成自己錄音（16kHz mono WAV），送 Render 後端 /api/stt 轉 Azure 辨識。
+     介面不變：rec(id, cb)，按 id-start 開始、id-stop 結束，cb(辨識文字)。 */
+  var STT_URL='https://apple-bedtime-story.onrender.com/api/stt?lang=en-US';
+  var STT_WARM='https://apple-bedtime-story.onrender.com/api/tts/status';
+  var MAX_REC_MS=15000;
+  var curRec=null;  // 目前這一句的錄音 session
+  function sttWarm(){ try{ fetch(STT_WARM,{cache:'no-store'}).catch(function(){}); }catch(e){} }
+  sttWarm(); setInterval(sttWarm, 10*60*1000);   // Render 免費方案會睡，開頁就叫醒、之後每 10 分鐘戳一次
+  function encodeWav(chunks, inRate){
+    var total=0, i, j; for(i=0;i<chunks.length;i++) total+=chunks[i].length;
+    var ratio=inRate/16000, outLen=Math.floor(total/ratio), out=new Int16Array(outLen);
+    var flat=new Float32Array(total), off=0;
+    for(i=0;i<chunks.length;i++){ flat.set(chunks[i],off); off+=chunks[i].length; }
+    for(i=0;i<outLen;i++){
+      var a=Math.floor(i*ratio), b=Math.min(total,Math.floor((i+1)*ratio)), s=0, n=0;
+      for(j=a;j<b;j++){ s+=flat[j]; n++; }
+      var v=n?s/n:0; v=Math.max(-1,Math.min(1,v)); out[i]=v<0?v*0x8000:v*0x7fff;
     }
+    var buf=new ArrayBuffer(44+out.length*2), dv=new DataView(buf);
+    function str(o,s){ for(var k=0;k<s.length;k++) dv.setUint8(o+k,s.charCodeAt(k)); }
+    str(0,'RIFF'); dv.setUint32(4,36+out.length*2,true); str(8,'WAVE'); str(12,'fmt ');
+    dv.setUint32(16,16,true); dv.setUint16(20,1,true); dv.setUint16(22,1,true); dv.setUint32(24,16000,true);
+    dv.setUint32(28,32000,true); dv.setUint16(32,2,true); dv.setUint16(34,16,true); str(36,'data'); dv.setUint32(40,out.length*2,true);
+    for(i=0;i<out.length;i++) dv.setInt16(44+i*2,out[i],true);
+    return new Blob([buf],{type:'audio/wav'});
   }
-  function srFinish(s, msg){
-    if(s.done) return;
-    s.done=true;
-    if(srSess===s) srSess=null;
-    if(s.start) s.start.disabled=false;
-    if(s.stop){ s.stop.disabled=true; s.stop.onclick=null; }
-    if(msg){ if(s.out) s.out.textContent=msg; }
-    else if(!s.gotAny && s.out) s.out.textContent='⏹ 沒收到字，再按一次「開始念」。';
-    s.cb(s.text.trim());
-  }
-  function oneRec(id, cb){
-    var C=(window.SpeechRecognition||window.webkitSpeechRecognition);
+  function sttRec(id, cb){
     var out=document.getElementById(id+'-out');
-    if(!C){ if(out) out.textContent='此瀏覽器不支援語音辨識。'; return; }
-    var r=srGet(C);
-    // 上一句還沒收尾（例如沒按「念好了」就按了下一句）：先把它結束掉
-    if(srSess && !srSess.done){ var prev=srSess; prev.stopped=true; srFinish(prev); }
-    var s={id:id, cb:cb, text:'', gotAny:false, stopped:false, done:false, out:out,
-           start:document.getElementById(id+'-start'), stop:document.getElementById(id+'-stop')};
-    srSess=s;
-    if(s.start) s.start.disabled=true;
-    if(s.stop){
-      s.stop.disabled=false;
-      s.stop.onclick=function(){
-        if(s.done || s.stopped) return;
-        s.stopped=true;
-        try{ r.stop(); }catch(_){}
-        // 保險：只處理「這一句」；1.5 秒沒收尾才 abort，再 0.8 秒還沒 onend 就直接結算
-        setTimeout(function(){
-          if(s.done) return;
-          try{ if(srSess===s) r.abort(); }catch(_){}
-          setTimeout(function(){ if(!s.done){ srRunning=false; srFinish(s); } },800);
-        },1500);
-      };
+    var start=document.getElementById(id+'-start'), stop=document.getElementById(id+'-stop');
+    function say(t){ if(out) out.textContent=t; }
+    if(!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)){ say('此瀏覽器不能錄音。'); return; }
+    if(curRec) curRec.cancel();   // 上一句沒按「念好了」就按了下一句：上一句作廢
+    var s={done:false, stream:null, ctx:null, node:null, chunks:[], peak:0, timer:0};
+    curRec=s;
+    function release(){
+      clearTimeout(s.timer);
+      try{ if(s.node){ s.node.disconnect(); s.node.onaudioprocess=null; } }catch(_){}
+      try{ if(s.stream) s.stream.getTracks().forEach(function(t){ t.stop(); }); }catch(_){}
+      try{ if(s.ctx) s.ctx.close(); }catch(_){}
+      if(curRec===s) curRec=null;
     }
-    var wasSpeaking=false;
-    try{ wasSpeaking=!!(window.speechSynthesis && (speechSynthesis.speaking||speechSynthesis.pending)); window.speechSynthesis.cancel(); }catch(_){}
-    if(out) out.textContent='🎙 啟動中…';
-    function go(){ if(srSess===s && !s.done) srStart(s); }
-    if(srRunning){ try{ r.abort(); }catch(_){} srPendingStart=go; setTimeout(function(){ if(srPendingStart===go){ srPendingStart=null; srRunning=false; go(); } },1500); }
-    else if(wasSpeaking) setTimeout(go,350);   // 剛在播示範音：讓 iOS 音訊通道從播放切回錄音
-    else go();                                  // 直接在點擊當下啟動（iOS 比較穩）
+    function finish(text, msg){
+      if(s.done) return; s.done=true; release();
+      if(start) start.disabled=false;
+      if(stop){ stop.disabled=true; stop.onclick=null; }
+      if(msg) say(msg);
+      cb(text||'');
+    }
+    s.cancel=function(){ finish('', '（已換下一句）'); };
+    function send(){
+      if(s.done) return;
+      var rate=s.ctx?s.ctx.sampleRate:48000, chunks=s.chunks, peak=s.peak;
+      release();
+      if(stop){ stop.disabled=true; stop.onclick=null; }
+      if(!chunks.length || peak<0.02){ finish('', '⏹ 沒收到聲音，靠近一點再按一次「開始念」。'); return; }
+      say('⏳ 辨識中…');
+      var ctl=window.AbortController?new AbortController():null;
+      var to=setTimeout(function(){ try{ ctl&&ctl.abort(); }catch(_){} }, 60000);
+      fetch(STT_URL,{method:'POST',headers:{'Content-Type':'audio/wav'},body:encodeWav(chunks,rate),signal:ctl?ctl.signal:undefined})
+        .then(function(r){ return r.json().then(function(j){ return {ok:r.ok,j:j}; }); })
+        .then(function(res){
+          clearTimeout(to);
+          if(!res.ok){ finish('', '🔴 辨識服務有問題（'+(res.j&&res.j.error||'錯誤')+'），再按一次「開始念」。'); return; }
+          var t=(res.j.text||'').trim();
+          if(t){ say('👂 聽到：'+t); finish(t); }
+          else finish('', '⏹ 沒聽清楚，再按一次「開始念」大聲念。');
+        })
+        .catch(function(){ clearTimeout(to); sttWarm(); finish('', '🌙 語音伺服器剛睡醒，等 30 秒再按一次「開始念」。'); });
+    }
+    if(start) start.disabled=true;
+    if(stop){ stop.disabled=false; stop.onclick=function(){ send(); }; }
+    try{ window.speechSynthesis && window.speechSynthesis.cancel(); }catch(_){}
+    say('🎙 開麥克風中…');
+    var AC=window.AudioContext||window.webkitAudioContext;
+    try{ s.ctx=new AC(); if(s.ctx.resume) s.ctx.resume(); }catch(e){ finish('', '此瀏覽器不能錄音。'); return; }
+    navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,channelCount:1}})
+      .then(function(stream){
+        if(s.done){ stream.getTracks().forEach(function(t){ t.stop(); }); return; }
+        s.stream=stream;
+        var src=s.ctx.createMediaStreamSource(stream);
+        var node=s.ctx.createScriptProcessor(4096,1,1); s.node=node;
+        node.onaudioprocess=function(e){
+          if(s.done) return;
+          var d=e.inputBuffer.getChannelData(0), c=new Float32Array(d.length), m=0;
+          for(var i=0;i<d.length;i++){ c[i]=d[i]; var a=d[i]<0?-d[i]:d[i]; if(a>m) m=a; }
+          s.chunks.push(c); if(m>s.peak) s.peak=m;
+        };
+        src.connect(node); node.connect(s.ctx.destination);
+        say('🎙 錄音中…請大聲念，念完按「念好了」');
+        s.timer=setTimeout(send, MAX_REC_MS);
+      })
+      .catch(function(e){
+        finish('', (e && e.name==='NotAllowedError') ? '🔴 麥克風沒有開權限：請在網址列的「aA」或設定裡允許麥克風。' : '🔴 開不了麥克風（'+(e&&e.name||'錯誤')+'）。');
+      });
   }
   if(typeof window.rec === 'function' && !window.rec.__joyLocked){
-    var oldRec=oneRec;
     var lockedRec=function(id, cb){
-      var C=(window.SpeechRecognition||window.webkitSpeechRecognition);
-      if(!C) return oldRec.call(this,id,cb);
+      if(curRec) curRec.cancel();   // 先結束上一句（它的回呼會解鎖），再為這一句上鎖
       setListeningLocked(true);
-      var start=document.getElementById(id+'-start');
-      var stop=document.getElementById(id+'-stop');
-      var poll=setInterval(function(){
-        if(start && !start.disabled && (!stop || stop.disabled)){
-          clearInterval(poll);
-          setListeningLocked(false);
-        }
-      },350);
-      setTimeout(function(){ clearInterval(poll); if(start && !start.disabled) setListeningLocked(false); },15000);
-      return oldRec.call(this,id,function(text){ clearInterval(poll); setListeningLocked(false); cb(text); });
+      return sttRec(id, function(text){ setListeningLocked(false); cb(text); });
     };
     lockedRec.__joyLocked=true;
     window.rec=lockedRec;

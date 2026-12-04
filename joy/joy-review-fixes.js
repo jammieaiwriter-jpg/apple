@@ -1,6 +1,6 @@
 (function(){
   'use strict';
-  var VERSION = 'v20-passfix-20261204';
+  var VERSION = 'v21-round30-20261204';
   if (window.__joyReviewFixVersion === VERSION) return;
   window.__joyReviewFixVersion = VERSION;
 
@@ -400,10 +400,12 @@
      共用進度，念過關一次全部過 ③有錄到聲音但辨識不出字（Hahaha、Yummy! 這類）也算一遍 ④每句顯示「已念 n/5 遍」。 */
   var PASS_KEY='joy-pass-'+location.pathname;
   var joyBest={dialog:{},vocab:{}},joyAtt={dialog:{},vocab:{}},lastRec=null;   // 以「正規化後的文字」為 key
-  // 只保存「當天」：重新整理不歸零，但隔天重新來（範本原則：每輪重新作答，不能靠舊紀錄直接過）
-  function today(){ var d=new Date(); return d.getFullYear()+'-'+(d.getMonth()+1)+'-'+d.getDate(); }
-  try{ var saved=JSON.parse(localStorage.getItem(PASS_KEY)||'null'); if(saved&&saved.day===today()&&saved.best&&saved.att){ joyBest=saved.best; joyAtt=saved.att; } }catch(_){}
-  function savePass(){ try{ localStorage.setItem(PASS_KEY, JSON.stringify({day:today(),best:joyBest,att:joyAtt})); }catch(_){} }
+  // 只保存「這一輪」（Emma 12/4：當天第二輪不能靠第一輪的次數直接過）：
+  // 30 分鐘內重新整理（含 iOS 切 App 後 Safari 自動重載）保留進度；超過 30 分鐘沒念＝新的一輪；五區全完成就清掉。
+  var ROUND_MS=30*60*1000;
+  try{ var saved=JSON.parse(localStorage.getItem(PASS_KEY)||'null'); if(saved&&saved.at&&(Date.now()-saved.at)<ROUND_MS&&saved.best&&saved.att){ joyBest=saved.best; joyAtt=saved.att; } else localStorage.removeItem(PASS_KEY); }catch(_){}
+  function savePass(){ try{ localStorage.setItem(PASS_KEY, JSON.stringify({at:Date.now(),best:joyBest,att:joyAtt})); }catch(_){} }
+  function clearPass(){ try{ localStorage.removeItem(PASS_KEY); }catch(_){} }
   function itemPassed(best,att){ return best===5||att>=5; }
   function speechList(key){ return key==='dialog'?(window.dialogueLines||[]):(window.vocab||[]); }
   function speechText(key,item){ return key==='dialog'?item.text:item.word; }
@@ -492,6 +494,7 @@
     var old=document.getElementById('joy-parent-card');
     var done=Object.keys(completed).filter(function(k){return completed[k];}).length;
     if(done<5){ if(old) old.remove(); return; }
+    clearPass();   // 這一輪完成：清掉口說紀錄，下一輪一定從零開始
     if(old) return;
     var card=document.createElement('section');
     card.id='joy-parent-card'; card.className='joy-parent-card';

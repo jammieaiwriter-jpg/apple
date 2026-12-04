@@ -7,6 +7,7 @@ import os
 import re
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections import OrderedDict
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -140,6 +141,50 @@ def synthesize(text, voice=None, ipa=None):
     return audio
 
 
+# ===== 語音辨識（Joy 複習頁用）=====
+# iOS/iPadOS 的 webkitSpeechRecognition 同一頁只有第一次收得到音（2026-12 iPad、iPhone 皆重現），
+# 所以複習頁改成自己錄音（16kHz mono WAV），送來這裡轉給 Azure 短音訊辨識 REST。
+MAX_STT_BYTES = 2 * 1024 * 1024  # 16kHz 16-bit mono ≈ 32KB/秒，2MB ≈ 60 秒，遠超過一句話
+STT_LANGS = {"en-US", "zh-TW"}
+
+
+def recognize(wav_bytes, lang="en-US"):
+    key, region = speech_config()
+    if not key or not region:
+        raise RuntimeError("Azure Speech environment variables are not configured")
+    endpoint = (
+        f"https://{region}.stt.speech.microsoft.com/speech/recognition/conversation/"
+        f"cognitiveservices/v1?language={lang}&format=detailed&profanity=raw"
+    )
+    request = urllib.request.Request(
+        endpoint,
+        data=wav_bytes,
+        method="POST",
+        headers={
+            "Ocp-Apim-Subscription-Key": key,
+            "Content-Type": "audio/wav; codecs=audio/pcm; samplerate=16000",
+            "Accept": "application/json",
+            "User-Agent": "apple-bedtime-story",
+        },
+    )
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                result = json.loads(response.read())
+            break
+        except urllib.error.HTTPError as exc:
+            if exc.code not in (429, 503) or attempt == 2:
+                raise
+            time.sleep(1.5 * (attempt + 1))
+    status = result.get("RecognitionStatus")
+    text = ""
+    if status == "Success":
+        best = (result.get("NBest") or [{}])[0]
+        text = result.get("DisplayText") or best.get("Display") or ""
+    # NoMatch / InitialSilenceTimeout = 沒聽到話，回空字串讓前端顯示「沒收到字」
+    return {"text": text, "status": status}
+
+
 class BedtimeHandler(SimpleHTTPRequestHandler):
     def send_cors_headers(self):
         self.send_header("Access-Control-Allow-Origin", "https://jammieaiwriter-jpg.github.io")
@@ -180,7 +225,38 @@ class BedtimeHandler(SimpleHTTPRequestHandler):
             return
         super().do_GET()
 
+    def handle_stt(self, query):
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if length <= 44:
+                raise ValueError("audio is required")
+            if length > MAX_STT_BYTES:
+                raise ValueError("audio too long")
+            audio = self.rfile.read(length)
+            if audio[:4] != b"RIFF" or audio[8:12] != b"WAVE":
+                raise ValueError("audio must be WAV")
+            lang = (urllib.parse.parse_qs(query).get("lang") or ["en-US"])[0]
+            if lang not in STT_LANGS:
+                raise ValueError("unsupported lang")
+            self.send_bytes(200, json_bytes(recognize(audio, lang)), "application/json; charset=utf-8")
+        except ValueError as error:
+            self.send_bytes(400, json_bytes({"error": str(error)}), "application/json")
+        except RuntimeError as error:
+            self.send_bytes(503, json_bytes({"error": str(error)}), "application/json")
+        except urllib.error.HTTPError as error:
+            self.send_bytes(
+                502,
+                json_bytes({"error": "Azure Speech request failed", "status": error.code}),
+                "application/json",
+            )
+        except Exception:
+            self.send_bytes(502, json_bytes({"error": "speech recognition failed"}), "application/json")
+
     def do_POST(self):
+        path, _, query = self.path.partition("?")
+        if path == "/api/stt":
+            self.handle_stt(query)
+            return
         if self.path != "/api/tts":
             self.send_bytes(404, json_bytes({"error": "not found"}), "application/json")
             return

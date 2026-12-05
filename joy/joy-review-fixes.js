@@ -1,6 +1,6 @@
 (function(){
   'use strict';
-  var VERSION = 'v23-azcards-20261204';
+  var VERSION = 'v24-homebtn-20261205';
   if (window.__joyReviewFixVersion === VERSION) return;
   window.__joyReviewFixVersion = VERSION;
 
@@ -363,6 +363,7 @@
     s.textContent='#joy-lights{position:sticky;top:0;z-index:50;background:rgba(255,253,248,.95);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px);padding:10px 4px;display:flex;gap:6px;flex-wrap:wrap;border-bottom:1px dashed #e7e0d2;margin-bottom:10px}'
       +'.joy-light{border:1px solid #e7e0d2;background:#fff;border-radius:999px;padding:8px 12px;font-weight:900;font-size:14px;min-height:40px;cursor:pointer}'
       +'.joy-light.done{background:#e6f7ee;border-color:#9fd8c0}'
+      +'.joy-home{text-decoration:none;color:#145a51;background:#fff6e0;border-color:#e8c977;display:inline-flex;align-items:center}'
       +'.joy-light-badge{margin-left:8px;font-size:15px;font-weight:900}'
       +'.joy-light-badge.todo{color:#c0392b}.joy-light-badge.done{color:#145a51}';
     document.head.appendChild(s);
@@ -376,6 +377,9 @@
       wrap.insertBefore(bar,wrap.firstChild);
     }
     bar.innerHTML='';
+    // 2026-12-05：加入主畫面當 App 用時沒有返回鍵，固定在頂端放「回主選單」
+    var home=document.createElement('a'); home.href='./index.html'; home.className='joy-light joy-home'; home.textContent='🏠 主選單';
+    bar.appendChild(home);
     Object.keys(LIGHT_NAMES).forEach(function(k){
       var done=!!completed[k];
       var b=document.createElement('button'); b.type='button';
@@ -499,7 +503,7 @@
     if(old) return;
     var card=document.createElement('section');
     card.id='joy-parent-card'; card.className='joy-parent-card';
-    card.innerHTML='<div class="big">全部完成！</div><div class="zh">五區都達標了，按下按鈕請家長確認。</div><button class="next" type="button" id="joy-send-report">請家長確認，傳送完成通知</button><div class="joy-report-status" id="joy-report-status"></div>';
+    card.innerHTML='<div class="big">全部完成！</div><div class="zh">五區都達標了，按下按鈕請家長確認。</div><button class="next" type="button" id="joy-send-report">請家長確認，傳送完成通知</button><div class="joy-report-status" id="joy-report-status"></div><a class="next" href="./index.html" style="display:inline-block;margin-top:12px;text-decoration:none;background:#fff;color:#145a51;border:2px solid #207f71;border-radius:12px;padding:12px 18px;font-weight:900">🏠 回主選單，選下一課</a>';
     document.querySelector('.wrap').appendChild(card);
     document.getElementById('joy-send-report').onclick=function(){ sendTelegram(this,document.getElementById('joy-report-status')); };
   }

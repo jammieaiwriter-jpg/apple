@@ -1,6 +1,6 @@
 (function(){
   'use strict';
-  var VERSION = 'v25-numscore-20261222';
+  var VERSION = 'v26-numrepeat-20261222';
   if (window.__joyReviewFixVersion === VERSION) return;
   window.__joyReviewFixVersion = VERSION;
 
@@ -56,6 +56,10 @@
     }
     return row[b.length];
   }
+  // 同一個數字連念兩次以上，辨識會黏成 22、22 22、1010，要算對；只有 11 不算（分不出 one one 和 eleven）。
+  function isRepeatedNumber(expected,heard){
+    return /^\d+$/.test(expected) && heard!=='' && heard!=='11' && heard.split(expected).join('')==='';
+  }
   function isNearSingleWord(expected,heard){
     // 數字在 normalizeSpeech 已變成 1、2、13…，沒有字母可比近音，一定要完全一樣（one 念成 two 不能給 5 星）。
     if(/\d/.test(expected+heard)) return expected===heard;
@@ -73,6 +77,7 @@
     // a near-homophone such as wig -> week, do not turn a good attempt into a
     // one-star result. Sentences keep the stricter word-by-word score below.
     if(rawE.length===1 && rawH.length===1 && isNearSingleWord(rawE[0],rawH[0])) return {stars:5};
+    if(rawE.length===1 && isRepeatedNumber(rawE[0],rawH.join(''))) return {stars:5};
     var e=rawE.map(canonWord);
     var h=rawH.map(canonWord);
     if(!h.length) return {stars:0};

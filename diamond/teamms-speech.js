@@ -70,10 +70,13 @@ function isNearSingleWord(e,h){
   var d=editDistance(e,h);
   return d<=Math.max(2,Math.floor(Math.max(e.length,h.length)/2)) || (/g$/.test(e)&&/k$/.test(h)&&d<=3);
 }
+/* 同一個數字連念兩次以上，辨識會黏成 22、22 22、1010，要算對；只有 11 不算（分不出 one one 和 eleven）。 */
+function isRepeatedNumber(e,h){ return /^\d+$/.test(e) && h!=='' && h!=='11' && h.split(e).join('')===''; }
 function scoreSpeech(expected,heard){
   var e=normalizeSpeech(expected).split(' ').filter(Boolean),h=normalizeSpeech(heard).split(' ').filter(Boolean);
   if(!h.length) return {stars:0};
   if(e.length===1&&h.length===1&&isNearSingleWord(e[0],h[0])) return {stars:5};
+  if(e.length===1&&isRepeatedNumber(e[0],h.join(''))) return {stars:5};
   var cur=0,matched=0;
   for(var i=0;i<e.length;i++){ var at=h.indexOf(e[i],cur); if(at!==-1){ matched++; cur=at+1; } }
   var pct=Math.max(0,Math.min(1,matched/Math.max(e.length,1)-Math.max(h.length-e.length-2,0)*0.04));

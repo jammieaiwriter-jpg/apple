@@ -1,6 +1,6 @@
 (function(){
   'use strict';
-  var VERSION = 'v24-homebtn-20261205';
+  var VERSION = 'v25-numscore-20261222';
   if (window.__joyReviewFixVersion === VERSION) return;
   window.__joyReviewFixVersion = VERSION;
 
@@ -57,6 +57,8 @@
     return row[b.length];
   }
   function isNearSingleWord(expected,heard){
+    // 數字在 normalizeSpeech 已變成 1、2、13…，沒有字母可比近音，一定要完全一樣（one 念成 two 不能給 5 星）。
+    if(/\d/.test(expected+heard)) return expected===heard;
     if(soundCode(expected)!==soundCode(heard)) return false;
     var distance=editDistance(expected,heard);
     if(distance<=Math.max(2,Math.floor(Math.max(expected.length,heard.length)/2))) return true;

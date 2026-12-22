@@ -73,7 +73,8 @@
       <h1>💎 貝兒美語 · 第一冊 Lesson 1 課前預習</h1>
       <p class="sub">Hello! How are you? — 上課前聽一聽，熟悉聲音和句子，不用開口。</p>
     </div>
-    <a class="rev-link" href="./lesson1-review.html?v=v2-20260627">課後複習闖關 →</a>
+    <a style="font-weight:800;color:var(--gem-dark);text-decoration:none;border:1px solid var(--line);background:#fff;border-radius:10px;padding:8px 12px" href="../index.html">🏠 主選單</a>
+    <a class="rev-link" href="./lesson1-review.html?v=teamms1-u1-20261222">課後複習闖關 →</a>
   </header>
   <p class="hint" id="hint">點任何卡片或句子就會念給你聽，聽過會打 ✓。</p>
 
@@ -81,6 +82,7 @@
   <div id="stages"></div>
 </div>
 
+<script src="../teamms-speech.js?v=20261222"></script>
 <script>
 /* ===== 貝兒美語 第一冊 Lesson 1 內容（全部來自課本照片） ===== */
 var vocab=[
@@ -126,57 +128,11 @@ var stemWords=[
 /* 把兩組對話攤平方便記錄聽過 */
 var allLines=[]; convs.forEach(function(c){ c.lines.forEach(function(l){ allLines.push(l); }); });
 
-/* ===== 角色語音（Azure）＋失敗退回瀏覽器 ===== */
-var AZURE_VOICE={ sam:"en-US-GuyNeural", ann:"en-US-JennyNeural", together:"en-US-AriaNeural" };
-function azureVoiceForRole(r){ return AZURE_VOICE[r]||AZURE_VOICE.together; }
-var TTS_BASE="https://apple-bedtime-story.onrender.com";
-var ttsCache=new Map(), azureOK=true, activeAzureAudio=null, audioUnlocked=false;
-
 function lsGet(k,def){ try{ var a=JSON.parse(localStorage.getItem(k)); return a==null?def:a; }catch(e){ return def; } }
 function lsSet(k,v){ try{ localStorage.setItem(k,JSON.stringify(v)); }catch(e){} }
-var heardLine=lsGet("teamms-diamond-l1-pre-line",{})||{};
-var heardVocab=lsGet("teamms-diamond-l1-pre-vocab",{})||{};
-var heardStem=lsGet("teamms-diamond-l1-pre-stem",{})||{};
-
-function stopSpeaking(){ if(activeAzureAudio){ activeAzureAudio.onended=null; activeAzureAudio.pause(); activeAzureAudio=null; } window.speechSynthesis.cancel(); }
-function warmTTS(){ fetch(TTS_BASE+"/api/tts/status",{cache:"no-store"}).catch(function(){}); }
-function unlockAudio(){
-  if(audioUnlocked) return; audioUnlocked=true;
-  try{ var u=new SpeechSynthesisUtterance(" "); u.volume=0; window.speechSynthesis.speak(u); }catch(e){ audioUnlocked=false; }
-  try{ var a=new Audio("data:audio/wav;base64,UklGRigAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQQAAAAAAA=="); a.volume=0; a.play().catch(function(){}); }catch(e){}
-}
-function pickBrowserVoice(role){
-  var vs=(window.speechSynthesis&&speechSynthesis.getVoices&&speechSynthesis.getVoices())||[];
-  var en=vs.filter(function(v){ return /^en/i.test(v.lang||""); });
-  if(!en.length) return {voice:null,pitch:1,rate:0.72};
-  var pref=role==="sam"?["Aaron","Daniel","Arthur","Alex","Tom"]:["Samantha","Allison","Ava","Karen"];
-  var voice=null;
-  for(var i=0;i<pref.length;i++){ voice=en.find(function(v){ return (v.name||"").indexOf(pref[i])>=0; }); if(voice)break; }
-  if(!voice) voice=en.find(function(v){ return v.lang==="en-US"; })||en[0];
-  return {voice:voice,pitch:role==="sam"?0.85:1.1,rate:0.68};
-}
-function speakBrowser(text,role,onEnd){
-  var p=pickBrowserVoice(role);
-  var u=new SpeechSynthesisUtterance(text); u.lang="en-US"; if(p.voice)u.voice=p.voice; u.rate=p.rate; u.pitch=p.pitch;
-  u.onend=function(){ if(onEnd)onEnd(); };
-  window.speechSynthesis.speak(u);
-}
-function speak(text,role,onEnd){
-  unlockAudio(); stopSpeaking();
-  var voice=azureVoiceForRole(role);
-  if(azureOK){
-    var key=voice+"|"+text, cached=ttsCache.get(key);
-    var run=function(url){ var a=new Audio(url); activeAzureAudio=a; a.onended=function(){ if(activeAzureAudio===a)activeAzureAudio=null; if(onEnd)onEnd(); }; a.play().catch(function(){ if(activeAzureAudio===a)activeAzureAudio=null; speakBrowser(text,role,onEnd); }); };
-    if(cached){ run(cached); return; }
-    el("hint").textContent="載入語音中…第一次可能要等雲端語音冷啟動。";
-    fetch(TTS_BASE+"/api/tts",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text:text,voice:voice})})
-      .then(function(r){ if(!r.ok) throw new Error("tts "+r.status); return r.blob(); })
-      .then(function(b){ var url=URL.createObjectURL(b); ttsCache.set(key,url); run(url); })
-      .catch(function(){ if(activeAzureAudio)activeAzureAudio=null; speakBrowser(text,role,onEnd); });
-    return;
-  }
-  speakBrowser(text,role,onEnd);
-}
+var heardLine=lsGet("teamms-diamond-b1-l1-pre-line",{})||{};
+var heardVocab=lsGet("teamms-diamond-b1-l1-pre-vocab",{})||{};
+var heardStem=lsGet("teamms-diamond-b1-l1-pre-stem",{})||{};
 
 /* ===== 闖關進度 ===== */
 var STAGES=[
@@ -218,7 +174,7 @@ function buildVocab(){
       +'<div class="emo">'+v.emo+'</div><div class="word">'+v.word+'</div><div class="kk">'+v.kk+'</div><div class="zh">'+v.zh+'</div></button>';
   }).join('')+'</div>';
 }
-function playVocab(i){ speak(vocab[i].word,"together"); if(!heardVocab[i]){ heardVocab[i]=true; lsSet("teamms-diamond-l1-pre-vocab",heardVocab); el("vseen-"+i).textContent='✓'; refreshBadge("vocab"); } }
+function playVocab(i){ speak(vocab[i].word,"together"); if(!heardVocab[i]){ heardVocab[i]=true; lsSet("teamms-diamond-b1-l1-pre-vocab",heardVocab); el("vseen-"+i).textContent='✓'; refreshBadge("vocab"); } }
 
 /* ---- 對話（兩組） ---- */
 var lineIndex=[]; // 攤平索引對應
@@ -236,7 +192,7 @@ function buildDialog(){
   });
   el("body-dialog").innerHTML=html;
 }
-function markLine(idx){ if(!heardLine[idx]){ heardLine[idx]=true; lsSet("teamms-diamond-l1-pre-line",heardLine); var c=el("lck-"+idx); if(c)c.textContent='✓'; refreshBadge("dialog"); } }
+function markLine(idx){ if(!heardLine[idx]){ heardLine[idx]=true; lsSet("teamms-diamond-b1-l1-pre-line",heardLine); var c=el("lck-"+idx); if(c)c.textContent='✓'; refreshBadge("dialog"); } }
 function playLine(idx){ speak(allLines[idx].text, allLines[idx].role, function(){ markLine(idx); }); }
 function playConv(ci){
   var startIdx=0; for(var k=0;k<ci;k++) startIdx+=convs[k].lines.length;
@@ -269,7 +225,7 @@ function buildStem(){
         +'</div></div>';
     }).join('');
 }
-function markStemHeard(i){ if(!heardStem[i]){ heardStem[i]=true; lsSet("teamms-diamond-l1-pre-stem",heardStem); var e=el("sseen-"+i); if(e)e.textContent='✓ '; refreshBadge("stem"); } }
+function markStemHeard(i){ if(!heardStem[i]){ heardStem[i]=true; lsSet("teamms-diamond-b1-l1-pre-stem",heardStem); var e=el("sseen-"+i); if(e)e.textContent='✓ '; refreshBadge("stem"); } }
 function playStem(i){ speak(stemWords[i].word,"together"); markStemHeard(i); }
 function playStemEn(i){ speak(stemWords[i].en,"together"); markStemHeard(i); }
 
@@ -277,7 +233,7 @@ function playStemEn(i){ speak(stemWords[i].en,"together"); markStemHeard(i); }
 buildShell(); buildVocab(); buildDialog(); buildGrammar(); buildStem();
 STAGES.forEach(function(s){ refreshBadge(s.key); });
 if(window.speechSynthesis&&speechSynthesis.getVoices) speechSynthesis.getVoices();
-warmTTS();
+prefetchSpeech(allLines.concat(vocab.map(function(w){return {text:w.word,role:'together'};})));
 </script>
 </body>
 </html>
